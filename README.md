@@ -1,6 +1,6 @@
 # pb-demo-rawfiles
 
-A responsive calculator with dark and light themes, built with plain HTML, CSS and JavaScript. It has no dependencies and no build step.
+A responsive calculator with dark and light themes, built with plain HTML, CSS and JavaScript. The site has no dependencies and no build step.
 
 ## Run it
 
@@ -32,11 +32,30 @@ Open `index.html` in any modern browser.
 ## Tests
 
 ```sh
-node --test tests/*.test.js
+npm test
 ```
 
-`script.js` exports its calculation engine when loaded under Node, so the tests exercise the same code the page runs.
+`script.js` exports its calculation engine when loaded under Node, so the unit tests exercise the same code the page runs.
 
+### Browser QA
+
+```sh
+npm ci
+npx playwright install chromium
+npm run qa
+```
+
+`npm run qa` builds `dist/`, serves it locally and runs the Playwright suite in `qa/` in desktop Chrome (1280×800) and an emulated Pixel 7. It covers operator precedence, keyboard input, division by zero, history reuse, the bell, the themes and the layout. Every test saves screenshots of its key states.
+
+Reports go to `reports/qa/`: open `reports/qa/html/index.html` for steps and screenshots. Failed tests also keep a trace, which opens from the report when it's served with `npx playwright show-report reports/qa/html`. `results.json` and `junit.xml` are there for other tools.
+
+To test a deployed site instead of the local build, set `QA_BASE_URL`:
+
+```sh
+QA_BASE_URL=http://pb-demo-calculator-site-chocks.s3-website-us-east-1.amazonaws.com npx playwright test
+```
+
+Playwright is the only dependency, and it's a development one. The site itself has none.
 ## Build
 
 ```sh
@@ -51,15 +70,20 @@ This copies the site into `dist/` and fails if `index.html` references a local f
 
 | Job | When | What it does |
 | --- | --- | --- |
-| Test | Every run | `npm test` |
+| Test | Every run | Unit tests. Results table in the run summary, JUnit XML in the `unit-test-report-<commit sha>` artifact |
 | Terraform check | Every run | `terraform fmt -check` and `terraform validate` |
 | Package | After Test passes | `npm run build`, then uploads `dist/` as the `site-<commit sha>` artifact |
+| Browser QA | After Package | Runs the Playwright suite against the packaged `dist/`. Results table in the run summary, full report with screenshots in the `qa-report-<commit sha>` artifact. A failure blocks deploy |
 | Check AWS settings | Every run | Reads `backend.hcl` and checks the AWS secrets exist. If they don't, it shows a warning and the jobs below are skipped |
 | Terraform plan | Every run with AWS secrets | Creates the state bucket if needed, runs `terraform plan`, and shows the plan in the run summary. On `main` it saves the plan for the deploy job |
 | Apply and deploy | Pushes to `main` and manual runs on `main` | Waits for approval, applies the saved plan, uploads the site to S3 and checks the live site |
+| Browser QA (live site) | After Apply and deploy | Runs the same Playwright suite against the deployed site. Report in the `qa-live-report-<commit sha>` artifact |
 
 On pull requests you can review the plan before merging. On `main`, the run pauses at **Apply and deploy** until a reviewer approves. That job then applies exactly the plan from the same run, and Terraform refuses if anything changed in between.
 
+### QA reports
+
+Each run's summary page (the run's **Summary** tab) shows the unit test and browser QA results tables, with failure messages and a link to the report artifact. To see screenshots, download `qa-report-<commit sha>` (or `qa-live-report-<commit sha>`) from the run's **Artifacts** section, unzip it and open `html/index.html`. To open failure traces, run `npx playwright show-report html` in the unzipped folder. Artifacts are kept for 30 days.
 ### Configuration in the repository
 
 | File | Holds |

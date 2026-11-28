@@ -516,9 +516,10 @@
       if (event.detail > 0) option.blur();
     });
 
-    els.historyToggle.addEventListener('click', () => {
+    els.historyToggle.addEventListener('click', (event) => {
       const collapsed = els.app.classList.toggle('history-collapsed');
       els.historyToggle.setAttribute('aria-expanded', String(!collapsed));
+      if (event.detail > 0) els.historyToggle.blur();
     });
 
     document.addEventListener('keydown', (event) => {
