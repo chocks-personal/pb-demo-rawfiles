@@ -34,3 +34,60 @@ node --test tests/*.test.js
 ```
 
 `script.js` exports its calculation engine when loaded under Node, so the tests exercise the same code the page runs.
+
+## Build
+
+```sh
+npm run build
+```
+
+This copies the site into `dist/` and fails if `index.html` references a local file that isn't in the build.
+
+## CI/CD
+
+`.github/workflows/ci-cd.yml` runs these jobs:
+
+| Job | When | What it does |
+| --- | --- | --- |
+| Test | Every push and pull request | `npm test` |
+| Terraform check | Every push and pull request | `terraform fmt -check` and `terraform validate` |
+| Package | After Test passes | `npm run build`, then uploads `dist/` as the `site-<commit sha>` artifact |
+| Deploy to S3 | Pushes to `main` and manual runs, once `S3_BUCKET` is set | Uploads that artifact to the S3 bucket, then checks the live site |
+
+Until the `S3_BUCKET` variable exists, the deploy job is skipped and the rest of CI still runs.
+
+### One-time AWS setup
+
+1. Create the bucket and the deploy user. This needs AWS credentials that can create S3 buckets and IAM users:
+
+   ```sh
+   cd infra/terraform
+   cp terraform.tfvars.example terraform.tfvars   # set a globally unique bucket_name
+   terraform init
+   terraform apply
+   ```
+
+   If applying the bucket policy fails with `AccessDenied`, S3 Block Public Access is turned on for the whole AWS account. It must allow public bucket policies for this site to be readable.
+
+2. Create the deploy user's access key. Terraform doesn't create it, so the secret never ends up in Terraform state:
+
+   ```sh
+   $(terraform output -raw create_access_key_command)
+   ```
+
+3. In the GitHub repository, open **Settings → Secrets and variables → Actions** and add:
+
+   | Type | Name | Value |
+   | --- | --- | --- |
+   | Secret | `AWS_ACCESS_KEY_ID` | `AccessKeyId` from step 2 |
+   | Secret | `AWS_SECRET_ACCESS_KEY` | `SecretAccessKey` from step 2 |
+   | Variable | `S3_BUCKET` | `terraform output -raw bucket_name` |
+   | Variable | `AWS_REGION` | `terraform output -raw aws_region` |
+   | Variable | `SITE_URL` | `terraform output -raw website_url` |
+
+4. Push to `main`, or start the workflow from the **Actions** tab. The site is served at `SITE_URL`.
+
+Notes:
+
+- S3 website endpoints serve plain HTTP only.
+- Terraform keeps its state in `infra/terraform/terraform.tfstate`, which is git-ignored. Keep that file safe, or configure a remote backend, so you can change or destroy the resources later. `terraform destroy` also deletes the deployed files.
