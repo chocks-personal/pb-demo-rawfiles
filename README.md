@@ -45,49 +45,57 @@ This copies the site into `dist/` and fails if `index.html` references a local f
 
 ## CI/CD
 
-`.github/workflows/ci-cd.yml` runs these jobs:
+`.github/workflows/ci-cd.yml` builds, tests and deploys everything from GitHub Actions. Nothing needs to run on your own machine.
 
 | Job | When | What it does |
 | --- | --- | --- |
-| Test | Every push and pull request | `npm test` |
-| Terraform check | Every push and pull request | `terraform fmt -check` and `terraform validate` |
+| Test | Every run | `npm test` |
+| Terraform check | Every run | `terraform fmt -check` and `terraform validate` |
 | Package | After Test passes | `npm run build`, then uploads `dist/` as the `site-<commit sha>` artifact |
-| Deploy to S3 | Pushes to `main` and manual runs, once `S3_BUCKET` is set | Uploads that artifact to the S3 bucket, then checks the live site |
+| Check AWS settings | Every run | Reads `backend.hcl` and checks the AWS secrets exist. If they don't, it shows a warning and the jobs below are skipped |
+| Terraform plan | Every run with AWS secrets | Creates the state bucket if needed, runs `terraform plan`, and shows the plan in the run summary. On `main` it saves the plan for the deploy job |
+| Apply and deploy | Pushes to `main` and manual runs on `main` | Waits for approval, applies the saved plan, uploads the site to S3 and checks the live site |
 
-Until the `S3_BUCKET` variable exists, the deploy job is skipped and the rest of CI still runs.
+On pull requests you can review the plan before merging. On `main`, the run pauses at **Apply and deploy** until a reviewer approves. That job then applies exactly the plan from the same run, and Terraform refuses if anything changed in between.
 
-### One-time AWS setup
+### Configuration in the repository
 
-1. Create the bucket and the deploy user. This needs AWS credentials that can create S3 buckets and IAM users:
+| File | Holds |
+| --- | --- |
+| `infra/terraform/production.tfvars` | Site bucket name and region |
+| `infra/terraform/backend.hcl` | Terraform state bucket, state file key and region |
 
-   ```sh
-   cd infra/terraform
-   cp terraform.tfvars.example terraform.tfvars   # set a globally unique bucket_name
-   terraform init
-   terraform apply
+None of these values are secret. Bucket names must be globally unique across AWS and must start with `pb-demo-calculator-` so the IAM policy below covers them. If a name is taken, change it in these files.
+
+### AWS setup (browser only)
+
+1. **IAM user** (AWS Console → IAM → Users). The user behind the `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` secrets needs this inline policy:
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Sid": "ManageCalculatorBuckets",
+         "Effect": "Allow",
+         "Action": "s3:*",
+         "Resource": [
+           "arn:aws:s3:::pb-demo-calculator-*",
+           "arn:aws:s3:::pb-demo-calculator-*/*"
+         ]
+       }
+     ]
+   }
    ```
 
-   If applying the bucket policy fails with `AccessDenied`, S3 Block Public Access is turned on for the whole AWS account. It must allow public bucket policies for this site to be readable.
+2. **Secrets** (GitHub → Settings → Secrets and variables → Actions → Repository secrets): `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. They must be repository secrets, not environment secrets, because the settings check and the plan job don't use an environment.
 
-2. Create the deploy user's access key. Terraform doesn't create it, so the secret never ends up in Terraform state:
+3. **Approval** (GitHub → Settings → Environments → `production` → Required reviewers): add who may approve deploys. GitHub creates the `production` environment the first time the deploy job runs. Until a reviewer is set, the deploy job stops with an "Approval not configured" error rather than deploying unapproved. Add the reviewer, then re-run the failed job.
 
-   ```sh
-   $(terraform output -raw create_access_key_command)
-   ```
-
-3. In the GitHub repository, open **Settings → Secrets and variables → Actions** and add:
-
-   | Type | Name | Value |
-   | --- | --- | --- |
-   | Secret | `AWS_ACCESS_KEY_ID` | `AccessKeyId` from step 2 |
-   | Secret | `AWS_SECRET_ACCESS_KEY` | `SecretAccessKey` from step 2 |
-   | Variable | `S3_BUCKET` | `terraform output -raw bucket_name` |
-   | Variable | `AWS_REGION` | `terraform output -raw aws_region` |
-   | Variable | `SITE_URL` | `terraform output -raw website_url` |
-
-4. Push to `main`, or start the workflow from the **Actions** tab. The site is served at `SITE_URL`.
+4. **Account-wide S3 Block Public Access** (AWS Console → S3 → Block Public Access settings for this account). The site bucket needs a public-read bucket policy. If "Block public access to buckets and objects granted through new public bucket or access point policies" is on for the account, the apply fails with `AccessDenied` on the bucket policy.
 
 Notes:
 
 - S3 website endpoints serve plain HTTP only.
-- Terraform keeps its state in `infra/terraform/terraform.tfstate`, which is git-ignored. Keep that file safe, or configure a remote backend, so you can change or destroy the resources later. `terraform destroy` also deletes the deployed files.
+- The state bucket is private and versioned. The workflow creates it outside Terraform, because Terraform can't create the bucket that holds its own state. It's the only thing a pull request run can create in AWS.
+- Removing the site later means running `terraform destroy` with the same backend. `force_destroy` is set, so it also deletes the deployed files.

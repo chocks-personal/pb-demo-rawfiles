@@ -1,3 +1,0 @@
-# Copy to terraform.tfvars and edit. terraform.tfvars is git-ignored.
-bucket_name = "pb-demo-calculator-your-unique-suffix"
-aws_region  = "us-east-1"

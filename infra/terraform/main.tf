@@ -55,29 +55,3 @@ resource "aws_s3_bucket_policy" "public_read" {
   # S3 rejects a public policy until the public access block allows it.
   depends_on = [aws_s3_bucket_public_access_block.site]
 }
-
-# Deploy identity for GitHub Actions. Its access key is created outside Terraform
-# so the secret never lands in Terraform state.
-resource "aws_iam_user" "deployer" {
-  name = var.deploy_user_name
-}
-
-data "aws_iam_policy_document" "deploy" {
-  statement {
-    sid       = "ListSiteBucket"
-    actions   = ["s3:ListBucket"]
-    resources = [aws_s3_bucket.site.arn]
-  }
-
-  statement {
-    sid       = "ManageSiteObjects"
-    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-    resources = ["${aws_s3_bucket.site.arn}/*"]
-  }
-}
-
-resource "aws_iam_user_policy" "deploy" {
-  name   = "deploy-site"
-  user   = aws_iam_user.deployer.name
-  policy = data.aws_iam_policy_document.deploy.json
-}
