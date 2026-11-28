@@ -13,6 +13,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  TF_VERSION: 1.17.2
+
 jobs:
   test:
     name: Test
@@ -34,7 +37,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: hashicorp/setup-terraform@v4
         with:
-          terraform_version: 1.17.2
+          terraform_version: ${{ env.TF_VERSION }}
       - run: terraform fmt -check -recursive
       - run: terraform init -backend=false -input=false
       - run: terraform validate
@@ -55,88 +58,225 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 30
+          overwrite: true
 
-  deploy-settings:
-    name: Check deploy settings
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+  aws-settings:
+    name: Check AWS settings
     runs-on: ubuntu-latest
     outputs:
-      ready: ${{ steps.check.outputs.ready }}
+      ready: ${{ steps.credentials.outputs.ready }}
+      state-bucket: ${{ steps.backend.outputs.bucket }}
+      region: ${{ steps.backend.outputs.region }}
     steps:
-      # Job-level `if` can't read secrets, so presence is checked here and the
-      # deploy job is gated on the result. Only repository-level settings are
+      - uses: actions/checkout@v7
+
+      - name: Read Terraform backend settings
+        id: backend
+        working-directory: infra/terraform
+        run: |
+          read_setting() {
+            sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\"\([^\"]*\)\".*/\1/p" backend.hcl
+          }
+          bucket=$(read_setting bucket)
+          region=$(read_setting region)
+          if [ -z "$bucket" ] || [ -z "$region" ]; then
+            echo "::error file=infra/terraform/backend.hcl::backend.hcl must set bucket and region."
+            exit 1
+          fi
+          echo "bucket=$bucket" >> "$GITHUB_OUTPUT"
+          echo "region=$region" >> "$GITHUB_OUTPUT"
+
+      # Job-level `if` can't read secrets, so their presence is checked here and
+      # later jobs are gated on the result. Only repository-level secrets are
       # visible because this job has no environment.
-      - name: Check AWS settings
-        id: check
+      - name: Check AWS credentials
+        id: credentials
         env:
-          S3_BUCKET: ${{ vars.S3_BUCKET }}
-          SITE_URL: ${{ vars.SITE_URL }}
           ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
         run: |
           missing=()
-          [ -n "$S3_BUCKET" ] || missing+=("variable S3_BUCKET")
-          [ -n "$ACCESS_KEY_ID" ] || missing+=("secret AWS_ACCESS_KEY_ID")
-          [ -n "$SECRET_ACCESS_KEY" ] || missing+=("secret AWS_SECRET_ACCESS_KEY")
-
-          if [ -z "$SITE_URL" ]; then
-            echo "::notice title=SITE_URL not set::The post-deploy smoke test will be skipped."
-          fi
+          [ -n "$ACCESS_KEY_ID" ] || missing+=("AWS_ACCESS_KEY_ID")
+          [ -n "$SECRET_ACCESS_KEY" ] || missing+=("AWS_SECRET_ACCESS_KEY")
 
           if [ "${#missing[@]}" -eq 0 ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
-            echo "All deploy settings are present."
+            echo "AWS credentials are present."
             exit 0
           fi
 
           echo "ready=false" >> "$GITHUB_OUTPUT"
           joined=$(printf '%s, ' "${missing[@]}")
-          echo "::warning title=Deploy to S3 skipped::Missing repository settings: ${joined%, }. See 'One-time AWS setup' in README.md."
+          echo "::warning title=Terraform plan and deploy skipped::Missing repository secrets: ${joined%, }. Pull requests from forks never receive secrets. See 'AWS setup' in README.md."
           {
-            echo "### Deploy to S3 skipped"
+            echo "### Terraform plan and deploy skipped"
             echo
-            echo "Add these at repository level under **Settings → Secrets and variables → Actions**:"
+            echo "Missing repository secrets (**Settings → Secrets and variables → Actions**):"
             echo
             printf -- '- %s\n' "${missing[@]}"
             echo
-            echo "See *One-time AWS setup* in README.md."
+            echo "Pull requests from forks never receive secrets. See *AWS setup* in README.md."
           } >> "$GITHUB_STEP_SUMMARY"
 
-  deploy:
-    name: Deploy to S3
-    needs: [package, terraform, deploy-settings]
-    if: needs.deploy-settings.outputs.ready == 'true'
+  plan:
+    name: Terraform plan
+    needs: [terraform, aws-settings]
+    if: needs.aws-settings.outputs.ready == 'true'
     runs-on: ubuntu-latest
-    environment:
-      name: production
-      url: ${{ vars.SITE_URL }}
-    concurrency:
-      group: deploy-production
-      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: infra/terraform
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@v7
+
+      - uses: hashicorp/setup-terraform@v4
         with:
-          name: site-${{ github.sha }}
-          path: dist
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
 
       - uses: aws-actions/configure-aws-credentials@v6
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+          aws-region: ${{ needs.aws-settings.outputs.region }}
 
+      # Terraform can't create the bucket that stores its own state, so it's bootstrapped here.
+      - name: Create Terraform state bucket if missing
+        env:
+          STATE_BUCKET: ${{ needs.aws-settings.outputs.state-bucket }}
+          REGION: ${{ needs.aws-settings.outputs.region }}
+        run: |
+          if head_error=$(aws s3api head-bucket --bucket "$STATE_BUCKET" 2>&1); then
+            echo "State bucket $STATE_BUCKET exists."
+            exit 0
+          fi
+          if ! grep -q '(404)' <<<"$head_error"; then
+            echo "::error title=State bucket not usable::$STATE_BUCKET belongs to another AWS account or these credentials can't read it. Pick another name in backend.hcl. AWS said: $head_error"
+            exit 1
+          fi
+
+          echo "Creating state bucket $STATE_BUCKET in $REGION"
+          if [ "$REGION" = "us-east-1" ]; then
+            aws s3api create-bucket --bucket "$STATE_BUCKET" > /dev/null
+          else
+            aws s3api create-bucket --bucket "$STATE_BUCKET" \
+              --create-bucket-configuration "LocationConstraint=$REGION" > /dev/null
+          fi
+          aws s3api wait bucket-exists --bucket "$STATE_BUCKET"
+          aws s3api put-public-access-block --bucket "$STATE_BUCKET" \
+            --public-access-block-configuration \
+            BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+          aws s3api put-bucket-versioning --bucket "$STATE_BUCKET" \
+            --versioning-configuration Status=Enabled
+          echo "Created $STATE_BUCKET (private, versioned)."
+
+      - run: terraform init -input=false -backend-config=backend.hcl
+
+      - name: Plan
+        run: terraform plan -input=false -lock-timeout=5m -var-file=production.tfvars -out=tfplan
+
+      - name: Add plan to run summary
+        run: |
+          {
+            echo "### Terraform plan"
+            echo
+            echo '```'
+            terraform show -no-color tfplan
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload plan for approval
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: tfplan-${{ github.sha }}
+          path: infra/terraform/tfplan
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  deploy:
+    name: Apply and deploy
+    needs: [package, plan, aws-settings]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    # Required reviewers on this environment pause the job until someone approves
+    # the plan shown in the "Terraform plan" job's summary.
+    environment:
+      name: production
+      url: ${{ steps.outputs.outputs.website-url }}
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@v7
+
+      # Without required reviewers GitHub runs this job unapproved, so refuse to continue.
+      - name: Confirm the run was approved
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          reviewer_rules=$(gh api "repos/${GITHUB_REPOSITORY}/environments/production" \
+            --jq '[.protection_rules[]? | select(.type == "required_reviewers")] | length')
+          if [ "$reviewer_rules" -eq 0 ]; then
+            echo "::error title=Approval not configured::The production environment has no required reviewers, so nobody approved this run. Add one under Settings → Environments → production → Required reviewers, then re-run this job."
+            exit 1
+          fi
+          echo "Run was approved through the production environment."
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ needs.aws-settings.outputs.region }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: tfplan-${{ github.sha }}
+          path: infra/terraform
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: site-${{ github.sha }}
+          path: dist
+
+      - run: terraform init -input=false -backend-config=backend.hcl
+
+      # Applies exactly the reviewed plan. Terraform refuses if the state changed since planning.
+      - name: Apply reviewed plan
+        run: terraform apply -input=false -lock-timeout=5m tfplan
+
+      - name: Read Terraform outputs
+        id: outputs
+        run: |
+          echo "bucket=$(terraform output -raw bucket_name)" >> "$GITHUB_OUTPUT"
+          echo "website-url=$(terraform output -raw website_url)" >> "$GITHUB_OUTPUT"
+
+      # File names are not content-hashed, so browsers must revalidate (cheap with ETags)
+      # to avoid mixing a new index.html with a stale script.js.
       - name: Upload site to S3
         env:
-          BUCKET: ${{ vars.S3_BUCKET }}
-        # File names are not content-hashed, so browsers must revalidate (cheap with ETags)
-        # to avoid mixing a new index.html with a stale script.js.
-        run: aws s3 sync dist/ "s3://${BUCKET}" --delete --cache-control "no-cache"
+          BUCKET: ${{ steps.outputs.outputs.bucket }}
+        run: aws s3 sync "$GITHUB_WORKSPACE/dist/" "s3://$BUCKET" --delete --cache-control "no-cache"
 
       - name: Smoke test
-        if: vars.SITE_URL != ''
+        working-directory: ${{ runner.temp }}
         env:
-          SITE_URL: ${{ vars.SITE_URL }}
+          SITE_URL: ${{ steps.outputs.outputs.website-url }}
         run: |
-          curl -fsS --retry 3 --retry-delay 5 "${SITE_URL}" | grep -q '<title>Calculator</title>'
-          curl -fsS --retry 3 --retry-delay 5 -o /dev/null "${SITE_URL%/}/script.js"
-          echo "Site is live at ${SITE_URL}"
+          curl -fsS --retry 10 --retry-delay 6 --retry-all-errors -o index.html "$SITE_URL"
+          grep -q '<title>Calculator</title>' index.html
+          curl -fsS --retry 10 --retry-delay 6 --retry-all-errors -o /dev/null "${SITE_URL%/}/script.js"
+          echo "Site is live at $SITE_URL"
+          echo "Site is live at <$SITE_URL>" >> "$GITHUB_STEP_SUMMARY"
