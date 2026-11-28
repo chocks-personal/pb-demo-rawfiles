@@ -1,0 +1,97 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm test
+
+  terraform:
+    name: Terraform check
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.17.2
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+
+  package:
+    name: Package
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm run build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: site-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  deploy:
+    name: Deploy to S3
+    needs: [package, terraform]
+    # Skipped until the S3_BUCKET repository variable is set, so CI stays green before AWS is configured.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.S3_BUCKET != ''
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ vars.SITE_URL }}
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: site-${{ github.sha }}
+          path: dist
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+      - name: Upload site to S3
+        env:
+          BUCKET: ${{ vars.S3_BUCKET }}
+        # File names are not content-hashed, so browsers must revalidate (cheap with ETags)
+        # to avoid mixing a new index.html with a stale script.js.
+        run: aws s3 sync dist/ "s3://${BUCKET}" --delete --cache-control "no-cache"
+
+      - name: Smoke test
+        if: vars.SITE_URL != ''
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: |
+          curl -fsS --retry 3 --retry-delay 5 "${SITE_URL}" | grep -q '<title>Calculator</title>'
+          curl -fsS --retry 3 --retry-delay 5 -o /dev/null "${SITE_URL%/}/script.js"
+          echo "Site is live at ${SITE_URL}"

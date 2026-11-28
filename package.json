@@ -1,0 +1,13 @@
+{
+  "name": "pb-demo-rawfiles",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Responsive vanilla JavaScript calculator",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "build": "node scripts/build.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
