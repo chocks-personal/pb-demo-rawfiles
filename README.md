@@ -52,9 +52,10 @@ This copies the site into `dist/` and fails if `index.html` references a local f
 | Test | Every push and pull request | `npm test` |
 | Terraform check | Every push and pull request | `terraform fmt -check` and `terraform validate` |
 | Package | After Test passes | `npm run build`, then uploads `dist/` as the `site-<commit sha>` artifact |
-| Deploy to S3 | Pushes to `main` and manual runs, once `S3_BUCKET` is set | Uploads that artifact to the S3 bucket, then checks the live site |
+| Check deploy settings | Pushes to `main` and manual runs | Checks that the AWS secrets and variables below are set |
+| Deploy to S3 | After all of the above, when the settings check passes | Uploads that artifact to the S3 bucket, then checks the live site |
 
-Until the `S3_BUCKET` variable exists, the deploy job is skipped and the rest of CI still runs.
+If a setting is missing, the deploy job is skipped and the run shows a "Deploy to S3 skipped" warning that lists what to add. The rest of CI still runs and stays green.
 
 ### One-time AWS setup
 
@@ -75,7 +76,7 @@ Until the `S3_BUCKET` variable exists, the deploy job is skipped and the rest of
    $(terraform output -raw create_access_key_command)
    ```
 
-3. In the GitHub repository, open **Settings → Secrets and variables → Actions** and add:
+3. In the GitHub repository, open **Settings → Secrets and variables → Actions** and add these at repository level. Settings added only to the `production` environment aren't seen by the settings check.
 
    | Type | Name | Value |
    | --- | --- | --- |
@@ -85,7 +86,7 @@ Until the `S3_BUCKET` variable exists, the deploy job is skipped and the rest of
    | Variable | `AWS_REGION` | `terraform output -raw aws_region` |
    | Variable | `SITE_URL` | `terraform output -raw website_url` |
 
-4. Push to `main`, or start the workflow from the **Actions** tab. The site is served at `SITE_URL`.
+4. Push to `main`, or start the workflow from the **Actions** tab (or run `gh workflow run ci-cd.yml --ref main`). The site is served at `SITE_URL`.
 
 Notes:
 

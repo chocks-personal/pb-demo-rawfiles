@@ -56,11 +56,56 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  deploy-settings:
+    name: Check deploy settings
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      # Job-level `if` can't read secrets, so presence is checked here and the
+      # deploy job is gated on the result. Only repository-level settings are
+      # visible because this job has no environment.
+      - name: Check AWS settings
+        id: check
+        env:
+          S3_BUCKET: ${{ vars.S3_BUCKET }}
+          SITE_URL: ${{ vars.SITE_URL }}
+          ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          missing=()
+          [ -n "$S3_BUCKET" ] || missing+=("variable S3_BUCKET")
+          [ -n "$ACCESS_KEY_ID" ] || missing+=("secret AWS_ACCESS_KEY_ID")
+          [ -n "$SECRET_ACCESS_KEY" ] || missing+=("secret AWS_SECRET_ACCESS_KEY")
+
+          if [ -z "$SITE_URL" ]; then
+            echo "::notice title=SITE_URL not set::The post-deploy smoke test will be skipped."
+          fi
+
+          if [ "${#missing[@]}" -eq 0 ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "All deploy settings are present."
+            exit 0
+          fi
+
+          echo "ready=false" >> "$GITHUB_OUTPUT"
+          joined=$(printf '%s, ' "${missing[@]}")
+          echo "::warning title=Deploy to S3 skipped::Missing repository settings: ${joined%, }. See 'One-time AWS setup' in README.md."
+          {
+            echo "### Deploy to S3 skipped"
+            echo
+            echo "Add these at repository level under **Settings → Secrets and variables → Actions**:"
+            echo
+            printf -- '- %s\n' "${missing[@]}"
+            echo
+            echo "See *One-time AWS setup* in README.md."
+          } >> "$GITHUB_STEP_SUMMARY"
+
   deploy:
     name: Deploy to S3
-    needs: [package, terraform]
-    # Skipped until the S3_BUCKET repository variable is set, so CI stays green before AWS is configured.
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.S3_BUCKET != ''
+    needs: [package, terraform, deploy-settings]
+    if: needs.deploy-settings.outputs.ready == 'true'
     runs-on: ubuntu-latest
     environment:
       name: production
