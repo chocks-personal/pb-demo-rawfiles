@@ -5,12 +5,12 @@ const value = (page) => page.locator('#value');
 const expression = (page) => page.locator('#expression');
 const key = (page, name) => page.locator('#keypad').getByRole('button', { name, exact: true });
 
-// Attached screenshots appear as named steps in the HTML report.
+// Attached screenshots appear as named steps in the HTML report. Attaching by
+// path keeps them out of results.json, which would otherwise embed them as base64.
 async function snap(page, testInfo, name) {
-  await testInfo.attach(name, {
-    body: await page.screenshot({ fullPage: true, animations: 'disabled' }),
-    contentType: 'image/png',
-  });
+  const file = testInfo.outputPath(`${name.replace(/[^a-z0-9]+/gi, '-')}.png`);
+  await page.screenshot({ path: file, fullPage: true, animations: 'disabled' });
+  await testInfo.attach(name, { path: file, contentType: 'image/png' });
 }
 
 async function clickKeys(page, names) {

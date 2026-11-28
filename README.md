@@ -47,7 +47,7 @@ npm run qa
 
 `npm run qa` builds `dist/`, serves it locally and runs the Playwright suite in `qa/` in desktop Chrome (1280×800) and an emulated Pixel 7. It covers operator precedence, keyboard input, division by zero, history reuse, the bell, the themes and the layout. Every test saves screenshots of its key states.
 
-Reports go to `reports/qa/`: open `reports/qa/html/index.html` for steps and screenshots. Failed tests also keep a trace (`npx playwright show-trace <trace.zip>`). `results.json` and `junit.xml` are there for other tools.
+Reports go to `reports/qa/`: open `reports/qa/html/index.html` for steps and screenshots. Failed tests also keep a trace, which opens from the report when it's served with `npx playwright show-report reports/qa/html`. `results.json` and `junit.xml` are there for other tools.
 
 To test a deployed site instead of the local build, set `QA_BASE_URL`:
 
@@ -83,7 +83,7 @@ On pull requests you can review the plan before merging. On `main`, the run paus
 
 ### QA reports
 
-Each run's summary page (the run's **Summary** tab) shows the unit test and browser QA results tables, with failure messages and a link to the report artifact. To see screenshots, download `qa-report-<commit sha>` (or `qa-live-report-<commit sha>`) from the run's **Artifacts** section, unzip it and open `html/index.html`. Artifacts are kept for 30 days.
+Each run's summary page (the run's **Summary** tab) shows the unit test and browser QA results tables, with failure messages and a link to the report artifact. To see screenshots, download `qa-report-<commit sha>` (or `qa-live-report-<commit sha>`) from the run's **Artifacts** section, unzip it and open `html/index.html`. To open failure traces, run `npx playwright show-report html` in the unzipped folder. Artifacts are kept for 30 days.
 ### Configuration in the repository
 
 | File | Holds |

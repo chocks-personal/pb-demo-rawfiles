@@ -8,7 +8,8 @@ const port = 4173;
 
 module.exports = defineConfig({
   testDir: 'qa',
-  outputDir: `${reportDir}/test-results`,
+  // Raw outputs stay out of the report folder; the HTML report copies the screenshots and traces it needs.
+  outputDir: 'test-results',
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,

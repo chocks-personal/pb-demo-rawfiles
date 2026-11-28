@@ -20,7 +20,7 @@ const shortError = (text = '') =>
 const lines = [`### ${title}`, ''];
 if (target) lines.push(`Tested: ${target}`, '');
 const reportLine = reportUrl
-  ? `Screenshots, steps and failure traces: [download the report](${reportUrl}), unzip it and open \`html/index.html\`.`
+  ? `Screenshots, steps and failure traces: [download the report](${reportUrl}), unzip it and open \`html/index.html\`. To open failure traces, run \`npx playwright show-report html\` in the unzipped folder.`
   : '';
 
 let report;
