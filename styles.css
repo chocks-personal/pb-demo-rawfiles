@@ -15,14 +15,47 @@
   --key-op-text: #1a1206;
   --key-equals: #4f7cff;
   --key-equals-hover: #6b91ff;
+  --key-equals-text: #fff;
+  --key-equals-glow: rgba(79, 124, 255, 0.35);
   --danger: #ff6b6b;
   --focus: #9db4ff;
+  --display-bg: #0b0d11;
+  --glow-blue: rgba(79, 124, 255, 0.12);
+  --glow-orange: rgba(255, 159, 28, 0.08);
+  --shadow-calculator: 0 24px 60px rgba(0, 0, 0, 0.45);
+  --shadow-panel: 0 24px 60px rgba(0, 0, 0, 0.35);
 
   --radius-lg: 1.5rem;
   --radius-md: 1rem;
   --key-height: clamp(3.4rem, 14vw, 4.25rem);
 
   color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #e9edf3;
+  --surface: #ffffff;
+  --surface-raised: #f1f4f8;
+  --border: #d5dbe5;
+  --text: #161a22;
+  --text-muted: #5b6475;
+
+  --key-digit: #eef1f6;
+  --key-digit-hover: #e1e6ee;
+  --key-fn: #d8dee8;
+  --key-fn-hover: #c9d1de;
+  --key-equals: #3f6df5;
+  --key-equals-hover: #5a82f7;
+  --key-equals-glow: rgba(63, 109, 245, 0.3);
+  --danger: #d63a3a;
+  --focus: #3f6df5;
+  --display-bg: #f5f7fa;
+  --glow-blue: rgba(63, 109, 245, 0.1);
+  --glow-orange: rgba(255, 159, 28, 0.1);
+  --shadow-calculator: 0 24px 60px rgba(30, 41, 59, 0.15);
+  --shadow-panel: 0 24px 60px rgba(30, 41, 59, 0.1);
+
+  color-scheme: light;
 }
 
 *,
@@ -44,8 +77,8 @@ body {
   place-items: center;
   padding: clamp(0.75rem, 4vw, 2rem);
   background:
-    radial-gradient(circle at 20% 10%, rgba(79, 124, 255, 0.12), transparent 45%),
-    radial-gradient(circle at 85% 90%, rgba(255, 159, 28, 0.08), transparent 40%),
+    radial-gradient(circle at 20% 10%, var(--glow-blue), transparent 45%),
+    radial-gradient(circle at 85% 90%, var(--glow-orange), transparent 40%),
     var(--bg);
   color: var(--text);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -92,13 +125,65 @@ button {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-calculator);
 }
 
 .calc-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.theme-switch {
+  display: inline-flex;
+  padding: 0.15rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-raised);
+}
+
+.theme-option {
+  padding: 0.25rem 0.6rem;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.theme-option:hover {
+  color: var(--text);
+}
+
+.theme-option[aria-pressed="true"] {
+  background: var(--key-equals);
+  color: var(--key-equals-text);
+}
+
+@media (max-width: 420px) {
+  .calc-header,
+  .header-actions {
+    gap: 0.35rem;
+  }
+
+  .theme-option {
+    padding: 0.25rem 0.5rem;
+  }
+
+  .history-toggle {
+    gap: 0.35rem;
+    padding: 0.4rem 0.6rem;
+  }
 }
 
 .calc-title {
@@ -150,7 +235,7 @@ button {
   gap: 0.35rem;
   min-height: 7.5rem;
   padding: 1rem 1.1rem;
-  background: #0b0d11;
+  background: var(--display-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   overflow: hidden;
@@ -214,6 +299,7 @@ button {
 }
 
 .key:focus-visible,
+.theme-option:focus-visible,
 .history-toggle:focus-visible,
 .history-item:focus-visible {
   outline: 2px solid var(--focus);
@@ -272,10 +358,10 @@ button {
 
 .key-equals {
   background: var(--key-equals);
-  color: #fff;
+  color: var(--key-equals-text);
   font-size: 1.6rem;
   font-weight: 600;
-  box-shadow: 0 8px 20px rgba(79, 124, 255, 0.35);
+  box-shadow: 0 8px 20px var(--key-equals-glow);
 }
 
 .key-equals:hover,
@@ -294,7 +380,7 @@ button {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--shadow-panel);
 }
 
 @media (min-width: 760px) {
