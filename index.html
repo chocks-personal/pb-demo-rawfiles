@@ -3,21 +3,27 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#0e1014">
   <title>Calculator</title>
   <link rel="stylesheet" href="styles.css">
-  <script src="script.js" defer></script>
+  <script src="script.js"></script>
 </head>
 <body>
   <main class="app" id="app">
     <section class="calculator" aria-label="Calculator">
       <header class="calc-header">
         <h1 class="calc-title">Calculator</h1>
-        <button type="button" class="history-toggle" id="history-toggle"
-                aria-controls="history-panel" aria-expanded="true">
-          History <span class="history-count" id="history-count">0</span>
-        </button>
+        <div class="header-actions">
+          <div class="theme-switch" id="theme-switch" role="group" aria-label="Theme">
+            <button type="button" class="theme-option" data-theme-option="dark" aria-pressed="true">Dark</button>
+            <button type="button" class="theme-option" data-theme-option="light" aria-pressed="false">Light</button>
+          </div>
+          <button type="button" class="history-toggle" id="history-toggle"
+                  aria-controls="history-panel" aria-expanded="true">
+            History <span class="history-count" id="history-count">0</span>
+          </button>
+        </div>
       </header>
 
       <div class="display">

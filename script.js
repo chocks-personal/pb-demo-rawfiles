@@ -9,6 +9,13 @@
   // removes binary artifacts (0.30000000000000004 -> 0.3) without losing real digits.
   const PRECISION = 15;
   const HISTORY_LIMIT = 50;
+  const DING_THRESHOLD = 1000;
+  const BELL_BASE_HZ = 880;
+  // [frequency ratio, level]: inharmonic partials make it sound like a bell rather than a beep.
+  const BELL_PARTIALS = [[1, 1], [2.76, 0.45], [5.4, 0.25], [8.93, 0.12]];
+  const THEMES = ['dark', 'light'];
+  const THEME_STORAGE_KEY = 'calculator-theme';
+  const THEME_COLORS = { dark: '#0e1014', light: '#e9edf3' };
   const NUMBER_RE = /^-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
   const NUMBER_PREFIX_RE = /^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/i;
 
@@ -25,6 +32,8 @@
   // Exponent-form results ("1.5e+20") are replaced, not appended to, when typing.
   const isEditable = (token) => !/e/i.test(token);
   const digitCount = (token) => token.replace(/\D/g, '').length;
+  const shouldDing = (result) => Number(result) > DING_THRESHOLD;
+  const normalizeTheme = (value) => (THEMES.includes(value) ? value : 'dark');
 
   function tokenize(input) {
     const src = String(input).replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-');
@@ -148,6 +157,7 @@
       summary: null, // "2 + 3 × 4 =" shown after evaluating
       error: null,
       history: [],
+      justEvaluated: false,
     };
 
     const last = () => state.tokens[state.tokens.length - 1];
@@ -252,9 +262,11 @@
       if (clearError()) return;
       if (state.summary !== null || state.tokens.length === 0) return;
       if (state.tokens.length === 1) {
-        setLast(formatNumber(Number(last())));
+        if (state.justEvaluated) return undefined; // repeated "=" shows nothing new
+        const result = formatNumber(Number(last()));
+        setLast(result);
         state.fresh = true;
-        return;
+        return { ding: shouldDing(result) };
       }
       const expression = formatExpression(state.tokens);
       try {
@@ -264,6 +276,7 @@
         state.tokens = [result];
         state.summary = `${expression} =`;
         state.fresh = true;
+        return { ding: shouldDing(result) };
       } catch (err) {
         if (!(err instanceof CalcError)) throw err;
         state.error = err;
@@ -298,9 +311,10 @@
 
     function dispatch(action, value) {
       const handler = actions[action];
-      if (!handler) return false;
-      handler(value);
-      return true;
+      if (!handler) return { handled: false, ding: false };
+      const outcome = handler(value);
+      state.justEvaluated = action === 'evaluate';
+      return { handled: true, ding: Boolean(outcome?.ding) };
     }
 
     function getView() {
@@ -354,6 +368,55 @@
     }
   }
 
+  function loadTheme() {
+    try {
+      return normalizeTheme(window.localStorage.getItem(THEME_STORAGE_KEY));
+    } catch {
+      return 'dark'; // Storage can be blocked by privacy settings.
+    }
+  }
+
+  function saveTheme(theme) {
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Without storage the choice lasts until the page is reloaded.
+    }
+  }
+
+  function setDocumentTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLORS[theme]);
+  }
+
+  function createBell() {
+    let context = null;
+    return function ring() {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return;
+      // Created on first use: browsers only allow audio after a user gesture.
+      context ??= new AudioContextClass();
+      if (context.state === 'suspended') context.resume().catch(() => {});
+      const start = context.currentTime;
+      const end = start + 1.6;
+      const master = context.createGain();
+      master.gain.setValueAtTime(0.0001, start);
+      master.gain.exponentialRampToValueAtTime(0.3, start + 0.01);
+      master.gain.exponentialRampToValueAtTime(0.0001, end);
+      master.connect(context.destination);
+      for (const [ratio, level] of BELL_PARTIALS) {
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        oscillator.type = 'sine';
+        oscillator.frequency.value = BELL_BASE_HZ * ratio;
+        gain.gain.value = level;
+        oscillator.connect(gain).connect(master);
+        oscillator.start(start);
+        oscillator.stop(end);
+      }
+    };
+  }
+
   function initUI() {
     const $ = (selector) => document.querySelector(selector);
     const els = {
@@ -365,8 +428,10 @@
       historyCount: $('#history-count'),
       historyList: $('#history-list'),
       historyEmpty: $('#history-empty'),
+      themeSwitch: $('#theme-switch'),
     };
     const calc = createCalculator();
+    const ring = createBell();
 
     function renderHistory(history) {
       const items = history.map((entry) => {
@@ -405,6 +470,19 @@
       renderHistory(view.history);
     }
 
+    function run(action, value) {
+      const { ding } = calc.dispatch(action, value);
+      render();
+      if (ding) ring();
+    }
+
+    function showTheme(theme) {
+      setDocumentTheme(theme);
+      for (const option of els.themeSwitch.querySelectorAll('[data-theme-option]')) {
+        option.setAttribute('aria-pressed', String(option.dataset.themeOption === theme));
+      }
+    }
+
     function flashKey({ action, value }) {
       const selector = value === undefined
         ? `[data-action="${action}"]`
@@ -418,8 +496,7 @@
     els.keypad.addEventListener('click', (event) => {
       const key = event.target.closest('button[data-action]');
       if (!key) return;
-      calc.dispatch(key.dataset.action, key.dataset.value);
-      render();
+      run(key.dataset.action, key.dataset.value);
       // Mouse clicks shouldn't leave focus on the key, or Enter would re-press it.
       if (event.detail > 0) key.blur();
     });
@@ -427,8 +504,16 @@
     els.historyList.addEventListener('click', (event) => {
       const item = event.target.closest('button[data-result]');
       if (!item) return;
-      calc.dispatch('use', item.dataset.result);
-      render();
+      run('use', item.dataset.result);
+    });
+
+    els.themeSwitch.addEventListener('click', (event) => {
+      const option = event.target.closest('button[data-theme-option]');
+      if (!option) return;
+      const theme = normalizeTheme(option.dataset.themeOption);
+      showTheme(theme);
+      saveTheme(theme);
+      if (event.detail > 0) option.blur();
     });
 
     els.historyToggle.addEventListener('click', () => {
@@ -443,14 +528,14 @@
       const mapped = mapKey(event.key);
       if (!mapped) return;
       event.preventDefault();
-      calc.dispatch(mapped.action, mapped.value);
-      render();
+      run(mapped.action, mapped.value);
       flashKey(mapped);
     });
 
     const wide = window.matchMedia('(min-width: 760px)').matches;
     els.app.classList.toggle('history-collapsed', !wide);
     els.historyToggle.setAttribute('aria-expanded', String(wide));
+    showTheme(normalizeTheme(document.documentElement.dataset.theme));
     render();
   }
 
@@ -465,11 +550,17 @@
     formatExpression,
     createCalculator,
     mapKey,
+    shouldDing,
+    normalizeTheme,
+    DING_THRESHOLD,
   };
 
   if (typeof module === 'object' && module.exports) module.exports = api;
 
   if (typeof document !== 'undefined') {
+    // script.js is loaded without `defer`, so this runs while <head> is parsed and the
+    // saved theme is in place before the first paint (no flash of the wrong theme).
+    setDocumentTheme(loadTheme());
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initUI);
     else initUI();
   }

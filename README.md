@@ -1,6 +1,6 @@
 # pb-demo-rawfiles
 
-A responsive, dark-mode calculator built with plain HTML, CSS and JavaScript. It has no dependencies and no build step.
+A responsive calculator with dark and light themes, built with plain HTML, CSS and JavaScript. It has no dependencies and no build step.
 
 ## Run it
 
@@ -15,6 +15,8 @@ Open `index.html` in any modern browser.
 - Session history panel: click a past result to reuse it in the current calculation
 - Results are rounded to 15 significant digits, so `0.1 + 0.2` shows `0.3`
 - Division by zero and incomplete expressions show `Error`, which clears on the next key
+- A bell tone plays whenever pressing `=` gives a result above 1000. Pressing `=` again without changing anything doesn't ring again. The tone is generated with the Web Audio API, so there's no sound file
+- Dark and Light themes, switched from the header. The choice is saved in the browser and applied before the page first renders
 
 ### Keyboard
 

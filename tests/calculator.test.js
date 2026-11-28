@@ -11,6 +11,9 @@ const {
   groupDigits,
   createCalculator,
   mapKey,
+  shouldDing,
+  normalizeTheme,
+  DING_THRESHOLD,
 } = require(path.join(__dirname, '..', 'script.js'));
 
 const KEY_ACTIONS = {
@@ -275,4 +278,67 @@ test('keyboard mapping', () => {
   assert.deepEqual(mapKey('.'), { action: 'decimal' });
   assert.deepEqual(mapKey('%'), { action: 'percent' });
   assert.equal(mapKey('a'), null);
+});
+
+// Same keys as press(), but returns how many dispatches asked for the bell.
+function countDings(sequence) {
+  const calc = createCalculator();
+  let dings = 0;
+  for (const ch of sequence) {
+    const outcome = /\d/.test(ch) ? calc.dispatch('digit', ch) : calc.dispatch(...KEY_ACTIONS[ch]);
+    if (outcome.ding) dings += 1;
+  }
+  return dings;
+}
+
+test('bell: threshold is 1000', () => {
+  assert.equal(DING_THRESHOLD, 1000);
+  assert.equal(shouldDing('1000.0001'), true);
+  assert.equal(shouldDing('1000'), false);
+  assert.equal(shouldDing('-5000'), false);
+  assert.equal(shouldDing('1e+20'), true);
+});
+
+test('bell: rings for every result above 1000', async (t) => {
+  const cases = [
+    ['999+2=', 1, '1001'],
+    ['500+500=', 0, 'exactly 1000'],
+    ['2000/2=', 0, '1000 again'],
+    ['1500=', 1, 'a single number above 1000'],
+    ['600*2=+300=+1=', 3, 'each result above 1000 rings, even when already above'],
+    ['600*2=-500=+400=', 2, '1200 rings, 700 does not, 1100 rings again'],
+    ['5000-6000=', 0, 'negative results'],
+    ['999999999999999*999999999999999=', 1, 'exponent-form results'],
+    ['1500+1==', 1, 'repeated = does not ring again'],
+    ['1500==', 1, 'repeated = on a single number does not ring again'],
+    ['1500=n=', 1, '= after toggling to -1500 does not ring'],
+    ['200000%=', 1, '= on a percent result above 1000 rings'],
+    ['5/0=', 0, 'errors'],
+    ['1500+=', 0, 'incomplete expression'],
+    ['1500', 0, 'typing a number is not a result'],
+    ['2000%', 0, 'percent is not a result'],
+  ];
+  for (const [sequence, expected, label] of cases) {
+    await t.test(`${sequence} (${label})`, () => assert.equal(countDings(sequence), expected));
+  }
+});
+
+test('bell: = on a reused history value above 1000 rings once', () => {
+  const calc = createCalculator();
+  calc.dispatch('use', '1500');
+  assert.equal(calc.dispatch('evaluate').ding, true);
+  assert.equal(calc.dispatch('evaluate').ding, false);
+});
+
+test('bell: dispatch reports unknown actions', () => {
+  assert.deepEqual(createCalculator().dispatch('nope'), { handled: false, ding: false });
+  assert.deepEqual(createCalculator().dispatch('digit', '5'), { handled: true, ding: false });
+});
+
+test('themes: only dark and light are accepted, dark is the default', () => {
+  assert.equal(normalizeTheme('light'), 'light');
+  assert.equal(normalizeTheme('dark'), 'dark');
+  assert.equal(normalizeTheme(null), 'dark');
+  assert.equal(normalizeTheme('purple'), 'dark');
+  assert.equal(normalizeTheme(undefined), 'dark');
 });
