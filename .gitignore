@@ -2,6 +2,11 @@
 dist/
 node_modules/
 
+# QA reports
+reports/
+test-results/
+playwright-report/
+
 # Terraform
 .terraform/
 *.tfstate

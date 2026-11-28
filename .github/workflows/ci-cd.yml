@@ -25,8 +25,44 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - run: npm test
 
+      - name: Run unit tests
+        run: |
+          mkdir -p reports/unit
+          node --test \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=./tests/reporters/markdown-summary.js --test-reporter-destination=reports/unit/summary.md \
+            --test-reporter=junit --test-reporter-destination=reports/unit/junit.xml \
+            tests/*.test.js
+
+      - name: Upload unit test report
+        id: report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-test-report-${{ github.sha }}
+          path: reports/unit/
+          retention-days: 30
+          overwrite: true
+
+      - name: Add unit test report to run summary
+        if: always()
+        env:
+          REPORT_URL: ${{ steps.report.outputs.artifact-url }}
+        run: |
+          {
+            if [ -s reports/unit/summary.md ]; then
+              cat reports/unit/summary.md
+            else
+              echo "### Unit tests"
+              echo
+              echo "No results: the test run did not finish. See the job log."
+            fi
+            if [ -n "$REPORT_URL" ]; then
+              echo
+              echo "JUnit XML: [download the report]($REPORT_URL)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
   terraform:
     name: Terraform check
     runs-on: ubuntu-latest
@@ -60,6 +96,43 @@ jobs:
           retention-days: 30
           overwrite: true
 
+  qa:
+    name: Browser QA
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+
+      # Test the packaged artifact itself, so QA covers exactly what gets deployed.
+      - uses: actions/download-artifact@v8
+        with:
+          name: site-${{ github.sha }}
+          path: dist
+
+      - name: Run browser QA
+        run: npx playwright test
+
+      - name: Upload QA report
+        id: report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: qa-report-${{ github.sha }}
+          path: reports/qa/
+          retention-days: 30
+          overwrite: true
+
+      - name: Add QA report to run summary
+        if: always()
+        env:
+          REPORT_URL: ${{ steps.report.outputs.artifact-url }}
+        run: node scripts/qa-summary.js reports/qa/results.json "Browser QA" "packaged site (site-${GITHUB_SHA} artifact)" "$REPORT_URL" >> "$GITHUB_STEP_SUMMARY"
   aws-settings:
     name: Check AWS settings
     runs-on: ubuntu-latest
@@ -197,9 +270,11 @@ jobs:
 
   deploy:
     name: Apply and deploy
-    needs: [package, plan, aws-settings]
+    needs: [package, qa, plan, aws-settings]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    outputs:
+      website-url: ${{ steps.outputs.outputs.website-url }}
     permissions:
       contents: read
       actions: read
@@ -280,3 +355,38 @@ jobs:
           curl -fsS --retry 10 --retry-delay 6 --retry-all-errors -o /dev/null "${SITE_URL%/}/script.js"
           echo "Site is live at $SITE_URL"
           echo "Site is live at <$SITE_URL>" >> "$GITHUB_STEP_SUMMARY"
+
+  qa-live:
+    name: Browser QA (live site)
+    needs: deploy
+    runs-on: ubuntu-latest
+    env:
+      QA_BASE_URL: ${{ needs.deploy.outputs.website-url }}
+      QA_REPORT_DIR: reports/qa-live
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+
+      - name: Run browser QA against the live site
+        run: npx playwright test
+
+      - name: Upload QA report
+        id: report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: qa-live-report-${{ github.sha }}
+          path: reports/qa-live/
+          retention-days: 30
+          overwrite: true
+
+      - name: Add QA report to run summary
+        if: always()
+        env:
+          REPORT_URL: ${{ steps.report.outputs.artifact-url }}
+        run: node scripts/qa-summary.js reports/qa-live/results.json "Browser QA (live site)" "$QA_BASE_URL" "$REPORT_URL" >> "$GITHUB_STEP_SUMMARY"
