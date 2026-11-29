@@ -138,8 +138,53 @@ button {
 
 .header-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 0.5rem;
+}
+
+/* The title and the controls share the spare width of their row, so the controls sit
+   at the right edge whether or not they wrap below the title. */
+.calc-title,
+.header-actions {
+  flex: 1 1 auto;
+}
+
+.orientation-toggle {
+  display: inline-flex;
+  padding: 0.15rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.orientation-toggle:hover {
+  color: var(--text);
+}
+
+.orientation-option {
+  display: grid;
+  place-items: center;
+  padding: 0.25rem 0.45rem;
+  border-radius: 999px;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.orientation-option svg {
+  width: 1.05rem;
+  height: 1.05rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.orientation-toggle[aria-checked="false"] [data-orientation-option="portrait"],
+.orientation-toggle[aria-checked="true"] [data-orientation-option="landscape"] {
+  background: var(--key-equals);
+  color: var(--key-equals-text);
 }
 
 .theme-switch {
@@ -178,6 +223,10 @@ button {
 
   .theme-option {
     padding: 0.25rem 0.5rem;
+  }
+
+  .orientation-option {
+    padding: 0.25rem 0.35rem;
   }
 
   .history-toggle {
@@ -282,11 +331,42 @@ button {
 .keypad {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-areas:
+    "key-clear key-delete  key-percent key-divide"
+    "key-7     key-8       key-9       key-multiply"
+    "key-4     key-5       key-6       key-subtract"
+    "key-1     key-2       key-3       key-add"
+    "key-sign  key-0       key-decimal key-equals";
   grid-auto-rows: var(--key-height);
   gap: 0.7rem;
 }
 
+/* Each key has a named slot so a layout can move it, and the same name lets the
+   layout switch animate the key from its old slot to its new one. */
+.key[data-action="clear"] { --key-name: key-clear; }
+.key[data-action="backspace"] { --key-name: key-delete; }
+.key[data-action="percent"] { --key-name: key-percent; }
+.key[data-action="toggleSign"] { --key-name: key-sign; }
+.key[data-action="decimal"] { --key-name: key-decimal; }
+.key[data-action="evaluate"] { --key-name: key-equals; }
+.key[data-value="/"] { --key-name: key-divide; }
+.key[data-value="*"] { --key-name: key-multiply; }
+.key[data-value="-"] { --key-name: key-subtract; }
+.key[data-value="+"] { --key-name: key-add; }
+.key[data-value="0"] { --key-name: key-0; }
+.key[data-value="1"] { --key-name: key-1; }
+.key[data-value="2"] { --key-name: key-2; }
+.key[data-value="3"] { --key-name: key-3; }
+.key[data-value="4"] { --key-name: key-4; }
+.key[data-value="5"] { --key-name: key-5; }
+.key[data-value="6"] { --key-name: key-6; }
+.key[data-value="7"] { --key-name: key-7; }
+.key[data-value="8"] { --key-name: key-8; }
+.key[data-value="9"] { --key-name: key-9; }
+
 .key {
+  grid-area: var(--key-name);
+  view-transition-name: var(--key-name);
   display: grid;
   place-items: center;
   border: none;
@@ -299,6 +379,7 @@ button {
 }
 
 .key:focus-visible,
+.orientation-toggle:focus-visible,
 .theme-option:focus-visible,
 .history-toggle:focus-visible,
 .history-item:focus-visible {
@@ -384,9 +465,12 @@ button {
 }
 
 @media (min-width: 760px) {
+  /* Zero height keeps a long history from stretching the row, and with it the
+     calculator; min-height then fills the row the calculator sets. */
   .history-panel {
     max-height: none;
-    height: 100%;
+    height: 0;
+    min-height: 100%;
   }
 }
 
@@ -464,6 +548,161 @@ button {
   overflow-wrap: anywhere;
   font-size: 1.1rem;
   font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Landscape layout ---------- */
+
+/* Sizes follow the viewport width, so on a narrow screen the wide layout shrinks to
+   fit instead of scrolling sideways. The lower bounds keep keys legible and tappable. */
+:root[data-orientation="landscape"] {
+  --key-height: clamp(2rem, 6.2vw, 2.9rem);
+}
+
+:root[data-orientation="landscape"] .app {
+  grid-template-columns: minmax(0, 1fr);
+  width: min(100%, 680px);
+}
+
+@media (min-width: 760px) and (max-width: 1063.98px) {
+  :root[data-orientation="landscape"] .history-panel {
+    height: auto;
+    min-height: 0;
+    max-height: 32rem;
+  }
+}
+
+/* From here the wide calculator and the history panel fit side by side. */
+@media (min-width: 1064px) {
+  :root[data-orientation="landscape"] .app {
+    grid-template-columns: 680px 300px;
+    width: auto;
+  }
+
+  :root[data-orientation="landscape"] .app.history-collapsed {
+    grid-template-columns: 680px;
+  }
+}
+
+/* Too narrow for the title and the controls on one row: keep the title for screen
+   readers only, so the header stays one row and the layout stays wider than tall. */
+@media (max-width: 499.98px) {
+  :root[data-orientation="landscape"] .calc-title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+:root[data-orientation="landscape"] .calculator {
+  gap: clamp(0.6rem, 2vw, 1rem);
+  padding: clamp(0.8rem, 2.6vw, 1.25rem);
+}
+
+:root[data-orientation="landscape"] .display {
+  gap: 0.2rem;
+  min-height: clamp(5rem, 12.4vw, 5.75rem);
+  padding: 0.6rem 1rem;
+}
+
+:root[data-orientation="landscape"] .display-value[data-size="lg"] { font-size: clamp(1.9rem, 5.6vw, 2.4rem); }
+:root[data-orientation="landscape"] .display-value[data-size="md"] { font-size: clamp(1.9rem, 5.6vw, 2.1rem); }
+
+:root[data-orientation="landscape"] .keypad {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-areas:
+    "key-7    key-8 key-9       key-divide   key-clear"
+    "key-4    key-5 key-6       key-multiply key-delete"
+    "key-1    key-2 key-3       key-subtract key-percent"
+    "key-sign key-0 key-decimal key-add      key-equals";
+  gap: clamp(0.4rem, 1.4vw, 0.65rem);
+}
+
+/* Short keys: without this the tallest glyphs overflow the key's line box. */
+:root[data-orientation="landscape"] .key {
+  line-height: 1;
+}
+
+/* ---------- Layout switch animation ---------- */
+
+/* Each named element moves and resizes from its old box to its new one. Every one
+   of them changes size in a layout switch, which keeps their animations in step:
+   a box that only moved would run on the compositor, ahead of the resizing ones. */
+.calculator { view-transition-name: calculator; }
+.calc-title { view-transition-name: calc-title; }
+.header-actions { view-transition-name: header-actions; }
+.display { view-transition-name: display; }
+.display-expression { view-transition-name: display-expression; }
+.display-value { view-transition-name: display-value; }
+.history-panel { view-transition-name: history-panel; }
+
+/* Clicks during the animation reach the page instead of the animation overlay. */
+::view-transition {
+  pointer-events: none;
+}
+
+::view-transition-group(*) {
+  animation-duration: 280ms;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes layout-fade-in {
+  from { opacity: 0; }
+}
+
+@keyframes layout-fade-out {
+  to { opacity: 0; }
+}
+
+/* The new snapshot fades in over the old one, which stays opaque underneath, and
+   both fill the moving box. Fading the old one out as well would let the page show
+   through halfway. */
+::view-transition-old(*) {
+  height: 100%;
+  animation-name: none;
+}
+
+::view-transition-new(*) {
+  height: 100%;
+  animation-name: layout-fade-in;
+}
+
+/* Stretching would smear text, so these snapshots keep their size, pinned to the
+   side their content is aligned to. */
+::view-transition-old(calc-title),
+::view-transition-new(calc-title) {
+  object-fit: none;
+  object-position: left center;
+}
+
+::view-transition-old(header-actions),
+::view-transition-new(header-actions),
+::view-transition-old(display-expression),
+::view-transition-new(display-expression),
+::view-transition-old(display-value),
+::view-transition-new(display-value) {
+  object-fit: none;
+  object-position: right center;
+}
+
+::view-transition-group(history-panel) {
+  overflow: clip;
+}
+
+::view-transition-old(history-panel),
+::view-transition-new(history-panel) {
+  object-fit: none;
+  object-position: left top;
+}
+
+/* Text has no background for the new snapshot to cover, so its old snapshot fades out. */
+::view-transition-old(calc-title),
+::view-transition-old(header-actions),
+::view-transition-old(display-expression),
+::view-transition-old(display-value) {
+  animation-name: layout-fade-out;
 }
 
 @media (prefers-reduced-motion: reduce) {

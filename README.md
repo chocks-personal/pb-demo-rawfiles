@@ -17,6 +17,7 @@ Open `index.html` in any modern browser.
 - Division by zero and incomplete expressions show `Error`, which clears on the next key
 - A bell tone plays whenever pressing `=` gives a result above 1000. Pressing `=` again without changing anything doesn't ring again. The tone is generated with the Web Audio API, so there's no sound file
 - Dark and Light themes, switched from the header. The choice is saved in the browser and applied before the page first renders
+- Portrait and Landscape layouts, switched from the header with a keyboard- and screen-reader-accessible switch. Landscape arranges the same 20 keys in a wide five-column keypad, and on a narrow screen it shrinks to fit instead of scrolling sideways. Switching keeps the current calculation and the history. The choice is saved in the browser and applied before the page first renders
 
 ### Keyboard
 
@@ -45,7 +46,7 @@ npx playwright install chromium
 npm run qa
 ```
 
-`npm run qa` builds `dist/`, serves it locally and runs the Playwright suite in `qa/` in desktop Chrome (1280×800) and an emulated Pixel 7. It covers operator precedence, keyboard input, division by zero, history reuse, the bell, the themes and the layout. Every test saves screenshots of its key states.
+`npm run qa` builds `dist/`, serves it locally and runs the Playwright suite in `qa/` in desktop Chrome (1280×800) and an emulated Pixel 7. It covers operator precedence, keyboard input, division by zero, history reuse, the bell, the themes, the portrait and landscape layouts and how the page fits the screen. Every test saves screenshots of its key states.
 
 Reports go to `reports/qa/`: open `reports/qa/html/index.html` for steps and screenshots. Failed tests also keep a trace, which opens from the report when it's served with `npx playwright show-report reports/qa/html`. `results.json` and `junit.xml` are there for other tools.
 
