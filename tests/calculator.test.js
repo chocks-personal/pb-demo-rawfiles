@@ -13,6 +13,7 @@ const {
   mapKey,
   shouldDing,
   normalizeTheme,
+  normalizeOrientation,
   DING_THRESHOLD,
 } = require(path.join(__dirname, '..', 'script.js'));
 
@@ -341,4 +342,12 @@ test('themes: only dark and light are accepted, dark is the default', () => {
   assert.equal(normalizeTheme(null), 'dark');
   assert.equal(normalizeTheme('purple'), 'dark');
   assert.equal(normalizeTheme(undefined), 'dark');
+});
+
+test('layout: only portrait and landscape are accepted, portrait is the default', () => {
+  assert.equal(normalizeOrientation('landscape'), 'landscape');
+  assert.equal(normalizeOrientation('portrait'), 'portrait');
+  assert.equal(normalizeOrientation(null), 'portrait');
+  assert.equal(normalizeOrientation('sideways'), 'portrait');
+  assert.equal(normalizeOrientation(undefined), 'portrait');
 });

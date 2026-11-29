@@ -16,6 +16,8 @@
   const THEMES = ['dark', 'light'];
   const THEME_STORAGE_KEY = 'calculator-theme';
   const THEME_COLORS = { dark: '#0e1014', light: '#e9edf3' };
+  const ORIENTATIONS = ['portrait', 'landscape'];
+  const ORIENTATION_STORAGE_KEY = 'calculator-orientation';
   const NUMBER_RE = /^-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
   const NUMBER_PREFIX_RE = /^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/i;
 
@@ -34,6 +36,7 @@
   const digitCount = (token) => token.replace(/\D/g, '').length;
   const shouldDing = (result) => Number(result) > DING_THRESHOLD;
   const normalizeTheme = (value) => (THEMES.includes(value) ? value : 'dark');
+  const normalizeOrientation = (value) => (ORIENTATIONS.includes(value) ? value : 'portrait');
 
   function tokenize(input) {
     const src = String(input).replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-');
@@ -368,17 +371,17 @@
     }
   }
 
-  function loadTheme() {
+  function loadSetting(key) {
     try {
-      return normalizeTheme(window.localStorage.getItem(THEME_STORAGE_KEY));
+      return window.localStorage.getItem(key);
     } catch {
-      return 'dark'; // Storage can be blocked by privacy settings.
+      return null; // Storage can be blocked by privacy settings.
     }
   }
 
-  function saveTheme(theme) {
+  function saveSetting(key, value) {
     try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+      window.localStorage.setItem(key, value);
     } catch {
       // Without storage the choice lasts until the page is reloaded.
     }
@@ -429,9 +432,11 @@
       historyList: $('#history-list'),
       historyEmpty: $('#history-empty'),
       themeSwitch: $('#theme-switch'),
+      orientationToggle: $('#orientation-toggle'),
     };
     const calc = createCalculator();
     const ring = createBell();
+    let orientation = normalizeOrientation(document.documentElement.dataset.orientation);
 
     function renderHistory(history) {
       const items = history.map((entry) => {
@@ -483,6 +488,15 @@
       }
     }
 
+    function showOrientation() {
+      const landscape = orientation === 'landscape';
+      document.documentElement.dataset.orientation = orientation;
+      els.orientationToggle.setAttribute('aria-checked', String(landscape));
+      els.orientationToggle.title = `Switch to ${landscape ? 'portrait' : 'landscape'} layout`;
+      // A long expression stays scrolled to its end when the display changes width.
+      els.expression.scrollLeft = els.expression.scrollWidth;
+    }
+
     function flashKey({ action, value }) {
       const selector = value === undefined
         ? `[data-action="${action}"]`
@@ -512,8 +526,20 @@
       if (!option) return;
       const theme = normalizeTheme(option.dataset.themeOption);
       showTheme(theme);
-      saveTheme(theme);
+      saveSetting(THEME_STORAGE_KEY, theme);
       if (event.detail > 0) option.blur();
+    });
+
+    els.orientationToggle.addEventListener('click', (event) => {
+      orientation = orientation === 'landscape' ? 'portrait' : 'landscape';
+      saveSetting(ORIENTATION_STORAGE_KEY, orientation);
+      if (event.detail > 0) els.orientationToggle.blur();
+      const animate = typeof document.startViewTransition === 'function'
+        && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      // showOrientation reads `orientation` when it runs, so a second click that lands
+      // before the first transition has started still ends on the layout last chosen.
+      if (animate) document.startViewTransition(showOrientation);
+      else showOrientation();
     });
 
     els.historyToggle.addEventListener('click', (event) => {
@@ -537,6 +563,7 @@
     els.app.classList.toggle('history-collapsed', !wide);
     els.historyToggle.setAttribute('aria-expanded', String(wide));
     showTheme(normalizeTheme(document.documentElement.dataset.theme));
+    showOrientation();
     render();
   }
 
@@ -553,6 +580,7 @@
     mapKey,
     shouldDing,
     normalizeTheme,
+    normalizeOrientation,
     DING_THRESHOLD,
   };
 
@@ -560,8 +588,11 @@
 
   if (typeof document !== 'undefined') {
     // script.js is loaded without `defer`, so this runs while <head> is parsed and the
-    // saved theme is in place before the first paint (no flash of the wrong theme).
-    setDocumentTheme(loadTheme());
+    // saved theme and layout are in place before the first paint (no flash of the wrong one).
+    setDocumentTheme(normalizeTheme(loadSetting(THEME_STORAGE_KEY)));
+    document.documentElement.dataset.orientation = normalizeOrientation(
+      loadSetting(ORIENTATION_STORAGE_KEY),
+    );
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initUI);
     else initUI();
   }

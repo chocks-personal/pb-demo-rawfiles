@@ -13,6 +13,49 @@ async function snap(page, testInfo, name) {
   await testInfo.attach(name, { path: file, contentType: 'image/png' });
 }
 
+const orientationToggle = (page) => page.getByRole('switch', { name: 'Landscape layout', exact: true });
+
+async function calculatorShape(page) {
+  const { width, height } = await page.locator('.calculator').boundingBox();
+  return width > height ? 'landscape' : 'portrait';
+}
+
+// offsetLeft ignores the scale animation of a key that was just pressed.
+const keypadColumns = (page) =>
+  page.evaluate(() => new Set([...document.querySelectorAll('#keypad .key')].map((k) => k.offsetLeft)).size);
+
+// Lists everything that overlaps, is cut off or sticks out of the calculator.
+const layoutProblems = (page) =>
+  page.evaluate(() => {
+    const problems = [];
+    const card = document.querySelector('.calculator').getBoundingClientRect();
+    const inside = (r) => r.left >= card.left && r.right <= card.right && r.top >= card.top && r.bottom <= card.bottom;
+    const keys = [...document.querySelectorAll('#keypad .key')].map((el) => ({
+      el,
+      name: el.getAttribute('aria-label') ?? el.textContent,
+      rect: el.getBoundingClientRect(),
+    }));
+    for (const { el, name, rect } of keys) {
+      if (!inside(rect)) problems.push(`key "${name}" sticks out of the calculator`);
+      if (el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight) problems.push(`key "${name}" label is cut off`);
+      if (rect.width < 24 || rect.height < 24) problems.push(`key "${name}" is too small to tap`);
+    }
+    keys.forEach((a, i) => {
+      for (const b of keys.slice(i + 1)) {
+        const apart = a.rect.right <= b.rect.left || b.rect.right <= a.rect.left
+          || a.rect.bottom <= b.rect.top || b.rect.bottom <= a.rect.top;
+        if (!apart) problems.push(`keys "${a.name}" and "${b.name}" overlap`);
+      }
+    });
+    for (const selector of ['#orientation-toggle', '#theme-switch', '#history-toggle', '.display']) {
+      if (!inside(document.querySelector(selector).getBoundingClientRect())) problems.push(`${selector} sticks out of the calculator`);
+    }
+    const value = document.querySelector('#value');
+    if (value.scrollWidth > value.clientWidth) problems.push('display value is cut off');
+    if (document.documentElement.scrollWidth > window.innerWidth) problems.push('page scrolls horizontally');
+    return problems;
+  });
+
 async function clickKeys(page, names) {
   for (const name of names) await key(page, name).click();
 }
@@ -163,4 +206,154 @@ test('fits the screen and toggles the history panel', async ({ page }, testInfo)
   await expect(toggle).toHaveAttribute('aria-expanded', String(!startsOpen));
   await expect(panel).toBeVisible({ visible: !startsOpen });
   await snap(page, testInfo, startsOpen ? 'history collapsed' : 'history opened');
+});
+
+test('shows an accessible layout toggle in the header', async ({ page }, testInfo) => {
+  const toggle = orientationToggle(page);
+  await expect(page.locator('.calc-header').getByRole('switch')).toHaveCount(1);
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-label', 'Landscape layout');
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await expect(toggle.locator('[data-orientation-option="portrait"]')).toHaveCSS('background-color', 'rgb(79, 124, 255)');
+  await snap(page, testInfo, 'layout toggle in the header');
+
+  await page.keyboard.press('Tab');
+  await expect(toggle).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-orientation', 'landscape');
+  await expect(toggle.locator('[data-orientation-option="landscape"]')).toHaveCSS('background-color', 'rgb(79, 124, 255)');
+
+  await page.keyboard.press('Space');
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await expect(page.locator('html')).toHaveAttribute('data-orientation', 'portrait');
+});
+
+test('switches between portrait and landscape layouts', async ({ page }, testInfo) => {
+  const html = page.locator('html');
+  const toggle = orientationToggle(page);
+  await pressKeys(page, ['1', '2', '3', '4', '5', '6', '*', '7', '8', '9']);
+
+  await expect(html).toHaveAttribute('data-orientation', 'portrait');
+  expect(await calculatorShape(page)).toBe('portrait');
+  expect(await keypadColumns(page)).toBe(4);
+  expect(await layoutProblems(page)).toEqual([]);
+
+  await toggle.click();
+  await expect(html).toHaveAttribute('data-orientation', 'landscape');
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  expect(await calculatorShape(page)).toBe('landscape');
+  expect(await keypadColumns(page)).toBe(5);
+  expect(await layoutProblems(page)).toEqual([]);
+  await snap(page, testInfo, 'landscape layout');
+
+  await toggle.click();
+  await expect(html).toHaveAttribute('data-orientation', 'portrait');
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  expect(await calculatorShape(page)).toBe('portrait');
+  expect(await keypadColumns(page)).toBe(4);
+  expect(await layoutProblems(page)).toEqual([]);
+  await snap(page, testInfo, 'back to portrait layout');
+});
+
+test('animates the layout switch unless reduced motion is requested', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__layoutTransitions = 0;
+    const start = document.startViewTransition;
+    if (!start) return;
+    document.startViewTransition = function (...args) {
+      window.__layoutTransitions += 1;
+      window.__lastLayoutTransition = start.apply(this, args);
+      return window.__lastLayoutTransition;
+    };
+  });
+  await page.reload();
+  test.skip(!(await page.evaluate(() => 'startViewTransition' in document)), 'This browser has no View Transitions');
+  const html = page.locator('html');
+  const transitions = () => page.evaluate(() => window.__layoutTransitions);
+
+  await orientationToggle(page).click();
+  await expect(html).toHaveAttribute('data-orientation', 'landscape');
+  expect(await transitions()).toBe(1);
+
+  // A key pressed while the animation is still running must not be lost.
+  await orientationToggle(page).click();
+  await key(page, '7').click();
+  await expect(html).toHaveAttribute('data-orientation', 'portrait');
+  await expect(value(page)).toHaveText('7');
+  expect(await transitions()).toBe(2);
+
+  // Two clicks before the first animation has started cancel each other out.
+  await orientationToggle(page).evaluate(async (toggle) => {
+    toggle.click();
+    toggle.click();
+    await window.__lastLayoutTransition.updateCallbackDone;
+  });
+  await expect(html).toHaveAttribute('data-orientation', 'portrait');
+  await expect(orientationToggle(page)).toHaveAttribute('aria-checked', 'false');
+  expect(await transitions()).toBe(4);
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await orientationToggle(page).click();
+  await expect(html).toHaveAttribute('data-orientation', 'landscape');
+  expect(await transitions(), 'reduced motion switches at once').toBe(4);
+});
+
+test('keeps the calculation and history when the layout changes', async ({ page }, testInfo) => {
+  await pressKeys(page, ['1', '2', '*', '1', '2', 'Enter', '5', '0', '0', '-', '4']);
+  const expectMidCalculation = async () => {
+    await expect(expression(page)).toHaveText('500 − 4');
+    await expect(value(page)).toHaveText('4');
+    await expect(page.locator('#history-count')).toHaveText('1');
+    await expect(page.locator('.history-item')).toHaveCount(1);
+  };
+  await expectMidCalculation();
+
+  await orientationToggle(page).click();
+  await expect(page.locator('html')).toHaveAttribute('data-orientation', 'landscape');
+  await expectMidCalculation();
+  await snap(page, testInfo, 'mid-calculation in landscape');
+
+  await orientationToggle(page).click();
+  await expect(page.locator('html')).toHaveAttribute('data-orientation', 'portrait');
+  await expectMidCalculation();
+
+  await orientationToggle(page).click();
+  await clickKeys(page, ['4', 'Equals']);
+  await expect(expression(page)).toHaveText('500 − 44 =');
+  await expect(value(page)).toHaveText('456');
+  await expect(page.locator('#history-count')).toHaveText('2');
+  await snap(page, testInfo, 'calculation finished in landscape');
+});
+
+test('remembers the layout after a reload', async ({ page }, testInfo) => {
+  await orientationToggle(page).click();
+  await expect(page.locator('html')).toHaveAttribute('data-orientation', 'landscape');
+
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-orientation', 'landscape');
+  await expect(orientationToggle(page)).toHaveAttribute('aria-checked', 'true');
+  expect(await calculatorShape(page)).toBe('landscape');
+  expect(await keypadColumns(page)).toBe(5);
+  await snap(page, testInfo, 'landscape layout after reload');
+
+  await orientationToggle(page).click();
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-orientation', 'portrait');
+  await expect(orientationToggle(page)).toHaveAttribute('aria-checked', 'false');
+});
+
+test('landscape layout shrinks to fit narrow screens', async ({ page }, testInfo) => {
+  await orientationToggle(page).click();
+  await expect(page.locator('html')).toHaveAttribute('data-orientation', 'landscape');
+  await pressKeys(page, ['9', '8', '7', '6', '5', '4', '3', '2', '1', '*', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
+
+  // 320px is too narrow to stay wider than tall with tappable keys; it only has to fit.
+  for (const [width, shape] of [[412, 'landscape'], [360, 'landscape'], [320, null]]) {
+    await page.setViewportSize({ width, height: 740 });
+    expect(await layoutProblems(page), `${width}px wide`).toEqual([]);
+    expect(await keypadColumns(page), `${width}px wide`).toBe(5);
+    if (shape) expect(await calculatorShape(page), `${width}px wide`).toBe(shape);
+    await snap(page, testInfo, `landscape layout at ${width}px wide`);
+  }
 });
